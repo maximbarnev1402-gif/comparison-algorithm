@@ -15,6 +15,17 @@ def get_article_text(url):
 
     return text
 
+def get_embeddings(urls, titles, model_name="all-MiniLM-L6-v2"):
+    """
+    Скачивает тексты и создаёт эмбеддинги.
+    """
+    texts = [get_article_text(url) for url in urls]
+
+    model = SentenceTransformer(model_name)
+    embeddings = model.encode(texts)
+
+    print("Пример первого эмбеддинга:", embeddings)
+
 def main():
     urls = [
         "https://en.wikipedia.org/wiki/Cat",
@@ -24,16 +35,7 @@ def main():
 
     print("Парсинг статей...")
 
-    texts = [get_article_text(url) for url in urls]
-
-    model = SentenceTransformer(model_name)
-
-    for i, title in enumerate(titles):
-        print(f"{i+1}. {title}: {len(texts[i])} символов")
-        embeddings = model.encode(texts[i])
-        print(embeddings)
-
-    
+    get_embeddings(urls, titles)
 
 if __name__ == "__main__":
     main()
