@@ -3,7 +3,7 @@ from bs4 import BeautifulSoup
 from sentence_transformers import SentenceTransformer
 import ollama
 
-model_name="all-MiniLM-L6-v2"
+st_model = SentenceTransformer("all-MiniLM-L6-v2")
 ol_model = "gemma3:4b"
 
 def get_article_text(url):
@@ -30,7 +30,7 @@ def extract_title(article_text, model=ol_model):
     return result
 
 def extract_params(article_text, title, model=ol_model):
-    #Использует LLM для извлечения параметров и их значений в формате CSV.
+    #Использует LLM для извлечения параметров и их значений в формате CSV
     prompt = f"""
     Analyze the web page with the article about the object "{title}".
     Extract the values of the taxonomic classification (ts-Taxonomy-rang-label and ts-Taxonomy-rang-name) and print it line by line strictly in the format: "Rank: Value" (example: "Domain: Eukaryotes").
@@ -48,12 +48,28 @@ def extract_params(article_text, title, model=ol_model):
     return result
 
 
-def get_embeddings(fragments, model="all-MiniLM-L6-v2"):
-    #Создаёт эмбеддинги по параметрам объекта
-    model = SentenceTransformer(model_name)
-    embeddings = model.encode(fragments)
-    print("Пример первого эмбеддинга:", embeddings)
-    return embeddings
+def get_result(path_a, path_b):
+    """
+    Жакар по узлам + общий префикс, итог 0..1
+    """
+    if not path_a or not path_b:
+        return 0.0, 0.0, 0.0
+
+    set_a, set_b = set(path_a), set(path_b)
+    inter = len(set_a & set_b)
+    union = len(set_a | set_b)
+    jacc = inter / union if union else 0.0
+
+    common_prefix = 0
+    for x, y in zip(path_a, path_b):
+        if x == y:
+            common_prefix += 1
+        else:
+            break
+    prefix = common_prefix / max(len(path_a), len(path_b))
+
+    avarage = (jacc + prefix) / 2.0
+    return jacc, prefix, avarage
 
 def main():
     urls = [
@@ -61,14 +77,32 @@ def main():
         "https://en.wikipedia.org/wiki/Dog",
     ]
     titles = []
+    data = {} 
     print("Парсинг статей...")
     for i, url in enumerate(urls):
-
         text = get_article_text(url)
         title = extract_title(text)
-        titles.append(title)
         fragments = extract_params(text, title)
-        get_embeddings(fragments)
+        if not fragments:
+            print(f"Не найдено параметров для объекта '{title}'.")
+        else:
+            print(f"Извлечено параметров: {len(fragments)}")
+
+        titles.append(title)
+        data[title] = {"values": fragments}
+    
+    n = len(titles)
+    if n < 2:
+        print("\nНужно минимум 2 объекта для сравнения")
+        return
+    print("\n==================== Итоговое сравнения ====================")
+    for i in range(n):
+        for j in range(i + 1, n):
+            t1, t2 = titles[i], titles[j]
+            v1, v2 = data[t1]["values"], data[t2]["values"]
+            jacc, pref, average = get_result(v1, v2)
+            print(f"\n[{t1}]  <->  [{t2}]")
+            print(f"  Таксономия: Jaccard={jacc:.3f}, Prefix={pref:.3f}, Итог={average:.3f}")
 
 if __name__ == "__main__":
     main()
