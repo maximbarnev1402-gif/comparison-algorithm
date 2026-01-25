@@ -73,6 +73,8 @@ B → A
 
 # Пример результата
 
+```
+
 Введите ссылки для анализа, разделённые запятой: https://en.wikipedia.org/wiki/Duck, https://en.wikipedia.org/wiki/Elephant
 Парсинг статей...
 Объект:  Duck
@@ -98,3 +100,5 @@ B → A
 
 [Duck]  <->  [Elephant]
 Средняя схожесть: 26.79%
+
+```
