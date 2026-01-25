@@ -2,12 +2,13 @@ import requests
 from bs4 import BeautifulSoup
 from sentence_transformers import SentenceTransformer
 import ollama
+import faiss
 
 st_model = SentenceTransformer("all-MiniLM-L6-v2")
 ol_model = "gemma3:4b"
 
+# Функция для получения текста статьи по URL
 def get_article_text(url):
-    #Получает текст статьи по URL
     headers = {"User-Agent": "Mozilla/5.0"}
     response = requests.get(url, headers=headers)
     response.raise_for_status()
@@ -16,8 +17,8 @@ def get_article_text(url):
     soup = BeautifulSoup(response.text, "html.parser").get_text(separator="\n").strip()
     return soup
 
+# Функция для извлечения названия объекта статьи
 def extract_title(article_text, model=ol_model):
-    #Получает из LLM название объекта статьи
     prompt = f"""
     The text of the article is shown below. Your task is to determine which object you are talking about. 
     Just give me the short name.
@@ -29,8 +30,8 @@ def extract_title(article_text, model=ol_model):
     print('Объект: ', result)
     return result
 
+# Функция для извелчения параметров объекта
 def extract_params(article_text, title, model=ol_model):
-    #Использует LLM для извлечения параметров и их значений в формате CSV
     prompt = f"""
     Analyze the web page with the article about the object "{title}".
     Extract the values of the taxonomic classification (ts-Taxonomy-rang-label and ts-Taxonomy-rang-name) and print it line by line strictly in the format: "Rank: Value" (example: "Domain: Eukaryotes").
@@ -47,7 +48,7 @@ def extract_params(article_text, title, model=ol_model):
     print('Найдены параметры объекта: ', result)
     return result
 
-
+# Функция сравнения строк по методу Жаккара и через поиск общего префикса, с приведением к среднему показателю схожести строк
 def get_result(path_a, path_b):
     """
     Жакар по узлам + общий префикс, итог 0..1
@@ -71,6 +72,22 @@ def get_result(path_a, path_b):
     avarage = (jacc + prefix) / 2.0
     return jacc, prefix, avarage
 
+# Функция для получения эмбеддингов
+def get_embeddings(model, fragments):
+    embeddings = model.encode(fragments)
+    return embeddings
+
+# Функция ищет наиболее похожий фрагмент query_frag в target_index
+# Для IndexFlatL2 FAISS возвращает L2-расстояние (меньше = ближе)
+def get_relevant_fragment(query_frag, target_index, model, target_frag, top_k=1):
+    embs = model.encode([query_frag])
+    D, I = target_index.search(x=embs, k=top_k)
+
+    if len(I[0]) > 0 and I[0][0] != -1:
+        idx = int(I[0][0])
+        return target_frag[idx], float(D[0][0])
+    return None, None
+    
 def main():
     urls = [
         "https://en.wikipedia.org/wiki/Cat",
@@ -78,6 +95,11 @@ def main():
     ]
     titles = []
     data = {} 
+
+    # Словари для хранения данных по каждой ссылке
+    all_fragments = {}  # title -> fragments
+    all_indices = {}  # title -> faiss index (fragments)
+
     print("Парсинг статей...")
     for i, url in enumerate(urls):
         text = get_article_text(url)
@@ -88,14 +110,41 @@ def main():
         else:
             print(f"Извлечено параметров: {len(fragments)}")
 
-        titles.append(title)
         data[title] = {"values": fragments}
-    
+
+        # Получаем эмбединги
+        embeddings = st_model.encode(fragments)
+
+        # Создаём и сохраняем FAISS индексы
+        index_fragments = faiss.IndexFlatL2(embeddings.shape[1])
+        index_fragments.add(embeddings)
+
+        all_fragments[title] = fragments
+        all_indices[title] = index_fragments
+
+    titles = list(all_fragments.keys())
     n = len(titles)
     if n < 2:
         print("\nНужно минимум 2 объекта для сравнения")
         return
-    print("\n==================== Итоговое сравнения ====================")
+    
+    print("\n==================== Сравнение параметров двух объектов ====================")
+
+    for i, t1 in enumerate(titles):
+        for j, t2 in enumerate(titles):
+            if i == j:
+                continue  # Пропускаем сравнение с собой
+
+            print(f"\n--- Поиск схожих параметров у '{t1}' и '{t2}' ---")
+            source_names = all_fragments[t1]
+            target_index = all_indices[t2]
+            target_names = all_fragments[t2]
+
+            for frag1 in source_names:
+                frag2, score = get_relevant_fragment(frag1, target_index, st_model, target_names)
+                print(f"  '{frag1}' -> '{frag2}' (расстояние: {score:.6f})")
+
+    print("\n==================== Сравнение параметров ====================")
     for i in range(n):
         for j in range(i + 1, n):
             t1, t2 = titles[i], titles[j]
