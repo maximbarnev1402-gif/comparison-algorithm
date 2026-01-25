@@ -34,7 +34,7 @@ def extract_title(article_text, model=ol_model):
 def extract_params(article_text, title, model=ol_model):
     prompt = f"""
     Analyze the web page with the article about the object "{title}".
-    Extract the values of the Scientific classification (class="taxonrow") and print it line by line strictly in the format: "Rank: Value" (example: "Domain: Eukaryotes").
+    Extract the values of the Scientific classification (table class="infobox biota" -> tr class="taxonrow" -> first td fragment as name and second td fragment as value) and print it line by line strictly in the format (example): "Domain: Eukaryotes".
     No explanations, no numbering, no extra lines.
     The text of the article:
     {article_text[:4096]}
@@ -86,15 +86,6 @@ def get_relevant_fragment(query_frag, target_index, st_model, target_frag, top_k
         idx = int(I[0][0])
         return target_frag[idx], float(D[0][0])
     return None, None
-    
-# Функция классифицирует результаты вычислений в соответствии с заданным отрезком
-def get_classify(score, explicit=0.001, implicit=0.15):
-    if score < explicit:
-        return "Явное сходство"
-    elif score < implicit:
-        return "Неявное сходство"
-    else: 
-        return None 
 
 # Функция для перевода L2 расстояния в similarity (0..1].
 def l2_to_similarity(l2_distance):
@@ -103,13 +94,11 @@ def l2_to_similarity(l2_distance):
     return 1.0 / (1.0 + float(l2_distance))
 
 def main():
-    urls = [
-        "https://en.wikipedia.org/wiki/Cat",
-        "https://en.wikipedia.org/wiki/Dog",
-        "https://en.wikipedia.org/wiki/Anser_(bird)"
-    ]
+    # Ввод нескольких ссылок
+    urls_input = input("Введите ссылки для анализа, разделённые запятой: ")
+    urls = [url.strip() for url in urls_input.split(',')]
+
     titles = []
-    data = {} 
 
     # Словари для хранения данных по каждой ссылке
     all_fragments = {}  # title -> fragments
@@ -120,12 +109,11 @@ def main():
         text = get_article_text(url)
         title = extract_title(text)
         fragments = extract_params(text, title)
+        print(title, fragments)
         if not fragments:
             print(f"Не найдено параметров для объекта '{title}'.")
         else:
             print(f"Извлечено параметров: {len(fragments)}")
-
-        data[title] = {"values": fragments}
 
         # Получаем эмбединги
         embeddings = st_model.encode(fragments)
@@ -162,25 +150,20 @@ def main():
             for frag1 in source_names:
                 frag2, score = get_relevant_fragment(frag1, target_index, st_model, target_names)
 
-                if frag2 is None:
+                if frag2 is None or score > 0.001:
                     continue
 
                 similarity.append(l2_to_similarity(score))
 
-                classification = get_classify(score)
+                print(f"  '{frag1}' -> '{frag2}' (расстояние: {score:.3f}) - явное сходство)")
 
-                if classification is None:
-                    continue
-
-                print(f"  '{frag1}' -> '{frag2}' (расстояние: {score:.3f}), классификация: {classification})")
-
-            avg_sim = sum(similarity) / len(similarity) if similarity else 0.0
+            avg_sim = sum(similarity) / len(source_names) if similarity else 0.0
 
             avg_sims[(t1, t2)] = avg_sim
 
             print(f"\nСредняя близость параметров (эмбеддингов) для [{t1}] -> [{t2}]: {avg_sim:.3f}")
 
-    print("\n==================== Сравнение параметров ====================")
+    print("\n==================== Результаты сравнения ====================")
     for i in range(n):
         for j in range(i + 1, n):
             t1, t2 = titles[i], titles[j]
